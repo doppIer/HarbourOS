@@ -6,7 +6,7 @@ export interface MenuItem { label: string; icon?: string; danger?: boolean; run:
 const menu = signal<{ x: number; y: number; items: (MenuItem | "-")[] } | null>(null);
 
 export function openMenu(x: number, y: number, items: (MenuItem | "-")[]) {
-  const w = 200, h = items.length * 30 + 12;
+  const w = 230, h = items.reduce((n, it) => n + (it === "-" ? 9 : 30), 12);
   menu.value = { x: Math.min(x, innerWidth - w - 8), y: Math.min(y, innerHeight - h - 8), items };
 }
 

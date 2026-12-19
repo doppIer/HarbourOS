@@ -7,6 +7,7 @@ import { fmt } from "../widgets/ui";
 import type { ContainerInfo } from "../../../server/src/protocol";
 import { Guide, markGuide } from "./Guide";
 import { np, watchNowPlaying, control } from "../lib/nowplaying";
+import { openMenu, menuHandlers, type MenuItem } from "../shell/ContextMenu";
 
 /** HarbourOS's own containers (the project was called "harboros" before 1.0.8). */
 const isSelf = (c: ContainerInfo) => /^harbou?ros$/.test(c.stack ?? "");
@@ -198,7 +199,7 @@ function Ports({ c }: { c: ContainerInfo }) {
   const ports = c.ports ?? [];
   const SHOW = 4; // a few chips, then "+N", so the row buttons stay on screen
   const app = appOf(c);
-  const wake = sleepsWhenIdle(app) && app!.wakePort
+  const wake = sleepsWhenIdle(app) && app!.wakePort && showsWake(c, app!)
     ? <a class="port-chip wake" href={`http://${appHost()}:${app!.wakePort}`} target="_blank" rel="noopener" draggable={false}
         title={`Opens ${app!.name}, starting it first if it's asleep`}>wake :{app!.wakePort} ↗</a>
     : null;
@@ -247,6 +248,7 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
   const allOn = selectable.length > 0 && selectable.every((c) => sel.has(c.name));
   const pickedRunning = picked.filter((n) => list.find((c) => c.name === n)?.state === "running");
   const pickedStopped = picked.filter((n) => list.find((c) => c.name === n)?.state !== "running");
+  const pickedSleepy = [...new Map(picked.flatMap((n) => sleepyAppsOf(list.find((c) => c.name === n)!)).map((a) => [a.id, a])).values()];
 
   const bulk = async (o: "stop" | "start" | "restart" | "remove", targets: string[]) => {
     if (!targets.length) return;
@@ -286,6 +288,12 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
           {pickedRunning.length > 0 && <button class="btn danger" disabled={!!busy} onClick={() => bulk("stop", pickedRunning)}><Icon name="solar:stop-circle-linear" size={15} />{busy === "stop" ? "Stopping…" : `Stop ${pickedRunning.length}`}</button>}
           {pickedRunning.length > 0 && <button class="btn" disabled={!!busy} onClick={() => bulk("restart", pickedRunning)}><Icon name="solar:restart-linear" size={15} />{busy === "restart" ? "Restarting…" : "Restart"}</button>}
           {pickedStopped.length > 0 && <button class="btn" disabled={!!busy} onClick={() => bulk("start", pickedStopped)}><Icon name="solar:play-circle-linear" size={15} />{busy === "start" ? "Starting…" : `Start ${pickedStopped.length}`}</button>}
+          {pickedSleepy.length > 0 && <button class="btn" disabled={!!busy} title={pickedSleepy.map((a) => a.name).join(", ")}
+            onClick={async () => {
+              if (!confirm(`Stop letting ${pickedSleepy.length > 1 ? `${pickedSleepy.length} apps` : pickedSleepy[0].name} sleep?\n\n${pickedSleepy.map((a) => a.name).join("\n")}\n\nThey start now and keep running.`)) return;
+              setBusy("keep"); setMsg("");
+              try { for (const a of pickedSleepy) await keepRunning(a); setSel(new Set()); } catch (e) { setMsg((e as Error).message); } finally { setBusy(""); }
+            }}><Icon name="solar:sun-2-linear" size={15} />{busy === "keep" ? "Saving…" : `Keep running${pickedSleepy.length > 1 ? ` ${pickedSleepy.length}` : ""}`}</button>}
           <button class="btn danger" disabled={!!busy} onClick={() => bulk("remove", picked)}><Icon name="solar:trash-bin-trash-linear" size={15} />{busy === "remove" ? "Removing…" : `Remove ${picked.length}`}</button>
           <button class="btn" style={{ marginLeft: "auto" }} onClick={() => setSel(new Set())}>Clear</button>
         </div>
@@ -305,6 +313,7 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
             {rows.length === 0 && <tr><td colSpan={10} class="muted" style={{ fontFamily: "inherit", padding: 16 }}>No containers match{q ? ` “${q}”` : ""}.</td></tr>}
             {rows.map((c) => (
               <tr key={c.id} class={sel.has(c.name) ? "on" : ""} draggable={isAdmin.value}
+                {...(isAdmin.value && sleepsWhenIdle(appOf(c)) ? menuHandlers(() => sleepMenu(c, setMsg)) : {})}
                 title={isAdmin.value ? "Drag onto the sidebar to add it as an app" : undefined}
                 onDragStart={(e) => { e.dataTransfer!.setData(CONTAINER_DRAG, c.name); e.dataTransfer!.setData("text/plain", c.name); e.dataTransfer!.effectAllowed = "copy"; }}>
                 {isAdmin.value && <td>{self(c) ? <span title="HarbourOS itself" class="dim">–</span> : <input type="checkbox" aria-label={`Select ${c.name}`} checked={sel.has(c.name)} onChange={() => toggle(c.name)} />}</td>}
@@ -317,6 +326,9 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
                 <td class="hide-sm muted">{c.state === "running" && c.startedAt ? fmt.ago(Date.parse(c.startedAt)) : "–"}</td>
                 <td class="hide-sm" style={{ color: c.restartCount > 3 ? "var(--err)" : undefined }}>{c.restartCount}</td>
                 <td class="acts">{isAdmin.value && <>
+                  {sleepsWhenIdle(appOf(c)) && <button class="iconbtn" aria-label={`Sleep settings for ${appOf(c)!.name}`} title="Sleep settings"
+                    onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu(r.left - 200, r.bottom + 4, sleepMenu(c, setMsg)); }}>
+                    <Icon name="solar:moon-sleep-linear" size={15} /></button>}
                   {c.state === "running"
                     ? <><button class="iconbtn" aria-label={`Restart ${c.name}`} title="Restart" onClick={() => op(c.name, "restart")}><Icon name="solar:restart-linear" size={15} /></button>
                         {!self(c) && <button class="iconbtn" aria-label={`Stop ${c.name}`} title="Stop" onClick={() => confirm(`Stop ${c.name}?`) && op(c.name, "stop")}><Icon name="solar:stop-circle-linear" size={15} /></button>}</>
@@ -415,4 +427,55 @@ function AskSleep({ list }: { list: ContainerInfo[] }) {
       </div>
     </div>
   );
+}
+
+/** An app's wake chip goes on one row, not on every container of its stack: the
+ *  containers with published ports, or else the first one by name (e.g. the
+ *  app server, not its database). */
+function showsWake(c: ContainerInfo, a: App) {
+  const mine = containers.value.filter((x) => appOf(x)?.id === a.id);
+  const withPorts = mine.filter((x) => (x.ports ?? []).length);
+  if (withPorts.length) return withPorts.some((x) => x.id === c.id);
+  return [...mine].sort((x, y) => x.name.localeCompare(y.name))[0]?.id === c.id;
+}
+
+const putApp = (a: App, patch: Partial<App>) => api(`/api/apps/${a.id}`, { method: "PUT", json: { ...a, status: undefined, ...patch } });
+
+const memberOf = (c: ContainerInfo, a: App) => a.containers.includes(c.name) || (!!a.composeProject && a.composeProject === c.stack);
+/** Every app this container is part of that sleeps when idle (usually one). */
+const sleepyAppsOf = (c: ContainerInfo) => apps.value.filter((a) => sleepsWhenIdle(a) && memberOf(c, a));
+
+/** Take an app off the sleep list: no idle stop, not asked again, started if asleep. */
+async function keepRunning(a: App) {
+  await putApp(a, { idleStopMinutes: 0 });
+  const names = containers.value.filter((c) => memberOf(c, a)).map((c) => c.name);
+  await Promise.all(names.map((n) => api(`/api/ondemand/decisions/${encodeURIComponent(n)}`, { method: "PUT", json: { decision: "always-on" } }).catch(() => {})));
+  if (a.status !== "running") await api(`/api/apps/${a.id}/open`, { method: "POST" });
+}
+
+const IDLE_CHOICES: [number, string][] = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [480, "8 hours"]];
+
+/** Row menu for a container whose app sleeps when idle. */
+function sleepMenu(c: ContainerInfo, onErr: (m: string) => void): (MenuItem | "-")[] {
+  const all = sleepyAppsOf(c);
+  const a = all[0];
+  if (!a) return [];
+  const run = (f: () => Promise<unknown>) => () => { onErr(""); f().catch((e) => onErr((e as Error).message)); };
+  const wake = a.wakePort ? `http://${appHost()}:${a.wakePort}` : "";
+  return [
+    ...(wake ? [
+      { label: "Open wake address", icon: "solar:arrow-right-up-linear", run: () => window.open(wake, "_blank", "noopener") },
+      { label: "Copy wake address", icon: "solar:copy-linear", run: run(() => navigator.clipboard.writeText(wake)) },
+      "-" as const,
+    ] : []),
+    ...IDLE_CHOICES.map(([m, label]): MenuItem => ({
+      label: `Sleep after ${label}`, icon: a.idleStopMinutes === m ? "solar:check-circle-bold" : "solar:clock-circle-linear",
+      run: run(() => Promise.all(all.map((x) => putApp(x, { idleStopMinutes: m })))),
+    })),
+    "-",
+    { label: `Keep ${all.length > 1 ? `${all.length} apps` : a.name} running`, icon: "solar:sun-2-linear", danger: true, run: run(async () => {
+      const names = all.map((x) => x.name).join(", ");
+      if (confirm(`Stop letting ${names} sleep?\n\n${c.state === "running" ? "It keeps running" : "It starts now and keeps running"}, and its wake address goes away. You can turn sleep on again in the app's settings.`)) for (const x of all) await keepRunning(x);
+    }) },
+  ];
 }
