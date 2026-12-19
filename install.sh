@@ -85,11 +85,11 @@ fi
 
 # ---- build and start ----
 # ---- port 7080 ----
-# HarbourOS uses 7080 (and 7081-7090 for apps that refuse frames). Only an old HarbourOS may hold them.
+# HarbourOS uses 7080 (7081-7090 for apps that refuse frames, 7091-7099 to wake sleeping apps). Only an old HarbourOS may hold them.
 mine="$($DOCKER ps -q --filter label=com.docker.compose.project=harbouros 2>/dev/null)$($DOCKER ps -q --filter label=com.docker.compose.project=harboros 2>/dev/null)"
-if [ -z "$mine" ] && command -v ss >/dev/null && ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq ':(708[0-9]|7090)$'; then
-  die "Something else is already using port 7080-7090 on this server:
-$(ss -ltnp 2>/dev/null | grep -E ':(708[0-9]|7090) ' || true)
+if [ -z "$mine" ] && command -v ss >/dev/null && ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq ':(708[0-9]|709[0-9])$'; then
+  die "Something else is already using port 7080-7099 on this server:
+$(ss -ltnp 2>/dev/null | grep -E ':(708[0-9]|709[0-9]) ' || true)
 HarbourOS needs these ports. Stop that service and run ./install.sh again."
 fi
 

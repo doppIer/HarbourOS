@@ -44,7 +44,7 @@ git clone https://github.com/doppIer/HarbourOS.git && cd HarbourOS
 
 It finds your Tailscale address, builds and starts the latest release, sets up the browser terminal and one-click updates, and asks whether to turn on https (needed for passkeys). At the end it prints the address to open: `http://<tailscale-ip>:7080`, or `https://<machine>.ts.net` if you turned on https.
 
-HarbourOS uses port **7080**, plus **7081-7090** for apps that refuse to open inside a frame. They're bound to your Tailscale address only.
+HarbourOS uses port **7080**, plus **7081-7090** for apps that refuse to open inside a frame and **7091-7099** for waking apps that sleep when idle. They're bound to your Tailscale address only.
 
 **3. Open it**
 
@@ -144,7 +144,7 @@ Arrange things by dragging. No config files.
 ## What's inside
 
 **Desktop**
-- Every self-hosted app in one sidebar, opened inside HarbourOS (or in a tab when an app refuses frames). Stopped apps start when you open them and can stop again when idle.
+- Every self-hosted app in one sidebar, opened inside HarbourOS (or in a tab when an app refuses frames). Stopped apps start when you open them, from HarbourOS or their own wake address, and can stop again when idle (off until you turn it on per app).
 - Live dashboard with editable widgets: CPU, memory, power and cost, network, disks, containers.
 - Containers: start, stop, restart, remove, logs.
 - App store with the CasaOS catalog, with a clear warning before anything gets deep access to the host.

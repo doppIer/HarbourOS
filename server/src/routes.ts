@@ -14,6 +14,8 @@ import { latest } from "./collectors/scheduler.js";
 import { containers, findByName, refresh } from "./docker/containers.js";
 import { docker } from "./docker/client.js";
 import { appStatus, ensureStarted, publishApps, stopApp, touch } from "./lifecycle/apps.js";
+import { readAudit } from "./lifecycle/ondemand.js";
+import { decisions, setDecision } from "./lifecycle/decisions.js";
 import { appContainers, restartGroup } from "./docker/stacks.js";
 import { attach, killSession, listSessions } from "./terminal/pty.js";
 import { chat, approveAction, listChats, loadChat, deleteChat } from "./ai/claude.js";
@@ -80,6 +82,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
   app.put("/api/apps/:id", async (req) => {
     const body = req.body as Partial<AppConfig>;
+    delete body.framePort; delete body.wakePort; // ports are given out by the server
     const id = (req.params as any).id === "new" ? crypto.randomUUID().slice(0, 8) : (req.params as any).id;
     const prev = apps.get(id);
     const a: AppConfig = {
@@ -110,6 +113,17 @@ export async function registerRoutes(app: FastifyInstance) {
     if (op === "restart") { await restartGroup(appContainers(a)); publishApps(); return { ok: true }; }
     if (op === "activity") { touch(id); return { ok: true }; } // Sablier / Traefik hook
     throw Object.assign(new Error("Unknown op"), { statusCode: 400 });
+  });
+
+  // ---------- sleep when idle (admin only: not in memberAllowed) ----------
+  // The "should this sleep when idle?" answers per container, and the wake / sleep log.
+  app.get("/api/ondemand", async () => ({ decisions: decisions(), log: readAudit(50) }));
+  app.put("/api/ondemand/decisions/:name", async (req) => {
+    const name = (req.params as any).name as string;
+    const { decision } = req.body as { decision?: string };
+    if (!findByName(name)) throw Object.assign(new Error(`No container called ${name}.`), { statusCode: 404 });
+    if (!["always-on", "snooze", "yes", "clear"].includes(String(decision))) throw Object.assign(new Error("Unknown answer."), { statusCode: 400 });
+    return { decisions: setDecision(name, decision as any) };
   });
 
   // ---------- containers ----------

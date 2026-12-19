@@ -8,7 +8,9 @@ Everything in detail. For the short version, see the [README](../README.md).
 |---|---|
 | **Sidebar of your services** | Linear-style, collapsible, with live status dots: grey stopped, amber starting, green running, red crash-looping. Drag to reorder, right-click or long-press for Restart, Stop, Logs, Edit. |
 | **Start on demand** | Opening a stopped app starts its container, or its whole compose stack in dependency order, and shows a boot screen until the health check passes. |
-| **Idle auto-stop** | Apps nobody has used for N minutes are stopped to save power. "Always on" apps (Home Assistant, bots) are never touched. Works alongside Sablier and Traefik. |
+| **Idle auto-stop** | Apps nobody has used for N minutes are stopped to save power. "Always on" apps (Home Assistant, bots) are never touched. Works alongside Sablier and Traefik. Off for every app until you turn it on; HarbourOS asks once per container on the home screen. |
+| **Wake on request** | An app that sleeps when idle also gets a wake address (port 7091-7099). Open it in any browser, signed in to HarbourOS, and the app starts if it's asleep, then loads. |
+| **Container search** | Search the containers table by name, image or stack (press <kbd>/</kbd>), and filter by running, stopped, asleep or sleeps-when-idle. |
 | **Files** | Browse, edit, upload and download files on the server. Runs as the terminal user on the host, so it can only touch what that user can. |
 | **App store** | 183 apps from the CasaOS catalog, sorted by Docker Hub downloads. Pick ports and folders, install with one click, and the app lands in the sidebar. |
 | **Live dashboard** | CPU per core, temperature, RAM, swap, disks, network, Tailscale, estimated watts and monthly cost, and how much stopped containers are saving. |
@@ -202,6 +204,8 @@ HarbourOS calls `pause()` when the tab is hidden or an app is open (both toggles
 
 - **Start on demand:** opening an app starts its containers, or its whole compose stack in `depends_on` order.
 - **Idle stop:** an app counts as in use while any client is viewing it or something calls `POST /api/apps/<id>/activity`. Once it has been idle longer than its limit, it's stopped, stacks in reverse dependency order.
+- **Wake address:** while an app sleeps when idle, HarbourOS listens on a port of its own for it (`WAKE_PORTS`, default 7091-7099, shown as a green `wake :<port>` chip in the containers table and in the app's settings). A request there starts the app's containers if they're stopped and shows a "Starting…" page that reloads by itself; after that every request and open WebSocket counts as use. Turning idle stop off frees the port and leaves the app running. Wakes and idle stops are logged to `data/ondemand.log`.
+- **Asking first:** nothing sleeps until an admin says so. The home screen asks about one container at a time: *Yes* turns on a 15-minute idle stop (or opens Add app for a container that isn't an app yet), *No, keep it running* marks it always on, *Ask later* waits a week. Answers are kept by container name in `data/ondemand.json`. Databases and other containers with no published port and no app aren't asked about.
 - **Traffic from outside HarbourOS:** if you reach a service directly (for example Jellyfin from your TV) through Traefik with the [Sablier](https://github.com/sablierapp/sablier) plugin, let Sablier own those containers: give them `sablier.enable=true` and `sablier.group=<app-id>` labels, and set that app's idle stop to 0 in HarbourOS. HarbourOS still shows status and can start them. To have HarbourOS own idle stop instead, point an access-log hook or a Traefik `forwardAuth` middleware at `POST /api/apps/<id>/activity` with a session cookie.
 
 ## Power numbers
@@ -221,6 +225,8 @@ Live watts are **an estimate**: Intel RAPL CPU-package power plus a configurable
 - Writes and WebSockets from another origin are refused, so a page on another port of the same machine can't use your session (for example to open the terminal).
 - `X-Forwarded-*` and Tailscale identity headers are only believed from a proxy on the same machine (Tailscale Serve), never from other containers or tailnet devices.
 - Apps shown through the frame proxy (ports 7081-7090) need a HarbourOS session, and never receive HarbourOS's own cookies.
+- Wake addresses (ports 7091-7099) follow the same rules: a HarbourOS session is needed to reach the app and to wake it, HarbourOS's cookies are removed, and `X-Forwarded-*` headers from the browser are replaced. Which containers start comes only from the app's saved settings, never from the request, and never includes HarbourOS or its Docker proxy. A failed start waits 30 s before trying again, and at most 3 apps start at once. The Docker proxy's permissions are unchanged.
+- An app whose container also publishes its own port can still be reached there directly, without HarbourOS's sign-in and without waking it. To make the wake address the only way in, remove `ports:` from that app's compose file and point its service URL at an address HarbourOS can reach.
 - Members and wall tablets can only use timetable (GTFS) links an admin has opened once; the server never downloads a new link for them.
 - Password reset codes from "Forgot password" are written to the container log (`docker compose logs harbor`). Anyone who can read that log can reset accounts.
 - Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `frame-ancestors 'self'`.

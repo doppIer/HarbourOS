@@ -19,6 +19,7 @@ export interface AppConfig {
   section: string;            // sidebar section, e.g. "Apps"
   stripFrameHeaders?: boolean; // show apps that forbid iframes through HarbourOS's frame proxy
   framePort?: number;           // the proxy port given to this app (set by the server)
+  wakePort?: number;            // wake-on-request port, only while the app sleeps when idle (set by the server)
   openMode?: "embed" | "tab";   // "tab": the app refuses iframes, open it in a new browser tab
 }
 
