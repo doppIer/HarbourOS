@@ -112,6 +112,7 @@ export default function AddApp({ app }: { app?: App }) {
                   <input class="input" type="number" min={1} style={{ width: 72, height: 28 }} value={f.idleStopMinutes || 30} disabled={!f.idleStopMinutes || f.alwaysOn}
                     onInput={(e) => set({ idleStopMinutes: Number(e.currentTarget.value) })} />
                   minutes idle</label>
+                {f.idleStopMinutes > 0 && !f.alwaysOn && <SleepNote f={f} app={app} />}
                 <label class="check"><input type="checkbox" checked={f.startOnBoot} onChange={(e) => set({ startOnBoot: e.currentTarget.checked })} />Start on boot</label>
                 <label class="check"><input type="checkbox" checked={f.alwaysOn} onChange={(e) => set({ alwaysOn: e.currentTarget.checked })} />Always on (never auto-stop)</label>
               </div>
@@ -134,4 +135,27 @@ function IconAsync({ name }: { name: string }) {
   const [, force] = useState(0);
   useEffect(() => { ensureIcon(name).then(() => force(1)); }, [name]);
   return <Icon name={name} />;
+}
+
+/** While "Stop after … idle" is on: where to open the app so it wakes, and a
+ *  warning if its containers also publish ports (those skip HarbourOS's sign-in
+ *  and can't wake a sleeping app). */
+function SleepNote({ f, app }: { f: { containers: string[]; composeProject: string; startOnDemand: boolean }; app?: App }) {
+  const own = containers.value.filter((c) => f.containers.includes(c.name) || (!!f.composeProject && c.stack === f.composeProject));
+  const published = [...new Set(own.flatMap((c) => (c.ports ?? []).filter((p) => p.type === "tcp").map((p) => p.public)))];
+  return (
+    <div class="muted" style={{ fontSize: 12.5, display: "grid", gap: 6, paddingLeft: 26 }}>
+      {!f.startOnDemand
+        ? <span>Turn on “Start when opened” too, or it stays stopped until you start it by hand.</span>
+        : app?.wakePort
+          ? <span>Wake address: <span class="mono">:{app.wakePort}</span>. Opening it in any browser starts the app if it's asleep (HarbourOS sign-in needed).</span>
+          : <span>After saving, HarbourOS gives it a wake address (a port from 7091-7099). Opening it starts the app if it's asleep.</span>}
+      {published.length > 0 && (
+        <span style={{ color: "var(--warn)" }}>
+          Its port{published.length > 1 ? "s" : ""} {published.join(", ")} {published.length > 1 ? "are" : "is"} also open on the server. Those don't need a HarbourOS sign-in
+          and can't wake it. To use only the wake address, remove <span class="mono">ports:</span> from its compose file and point the service URL at its Docker address.
+        </span>
+      )}
+    </div>
+  );
 }

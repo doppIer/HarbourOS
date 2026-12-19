@@ -699,3 +699,22 @@ a.it, a.btn { text-decoration: none; }
 
 .discover-loading { display: flex; align-items: center; gap: 12px; padding: 22px 4px; color: var(--t2); font-size: 13.5px; }
 .discover-loading .spin { width: 18px; height: 18px; flex: none; border-color: var(--line-2); border-top-color: var(--acc); }
+
+/* container list: search + filters */
+.ct-tools { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-bottom: 8px; }
+.ct-search { display: flex; align-items: center; gap: var(--s2); flex: 1 1 220px; max-width: 360px; height: 32px; padding: 0 var(--s3); border-radius: 7px; border: 1px solid var(--line-2); background: rgba(0,0,0,.25); color: var(--t3); }
+.ct-search:focus-within { border-color: var(--acc); }
+.ct-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: inherit; font: inherit; color: var(--t1, inherit); }
+.ct-search kbd { font: 11px ui-monospace, monospace; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; }
+.ct-search:focus-within kbd { display: none; }
+.ct-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ct-chip { height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--line-2); background: none; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.ct-chip:hover { background: var(--hover); }
+.ct-chip.on { background: var(--active); border-color: var(--acc); }
+.port-chip.wake { color: var(--ok); }
+/* "let it sleep?" card */
+.ask-sleep { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-top: 24px; padding: var(--s3) var(--s4); border: 1px solid var(--line-2); border-radius: 10px; background: var(--raise); font-size: 13px; }
+.ask-sleep b { font-weight: 500; display: block; margin-bottom: 2px; }
+.ask-sleep .grow { flex: 1 1 280px; }
+.ask-icon { color: var(--acc); display: flex; }
+.ask-acts { display: flex; gap: 6px; flex-wrap: wrap; }

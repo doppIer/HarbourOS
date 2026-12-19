@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { stats, containers, dialog, isAdmin, CONTAINER_DRAG, appHost } from "../store";
+import { stats, containers, apps, dialog, isAdmin, CONTAINER_DRAG, appHost, type App } from "../store";
 import { api } from "../lib/ws";
 import { Icon } from "../icons/Icon";
 import { Tile, loadLayout, saveLayout, type LayoutItem, type Size } from "../widgets/runtime";
@@ -10,6 +10,8 @@ import { np, watchNowPlaying, control } from "../lib/nowplaying";
 
 /** HarbourOS's own containers (the project was called "harboros" before 1.0.8). */
 const isSelf = (c: ContainerInfo) => /^harbou?ros$/.test(c.stack ?? "");
+/** HarbourOS or a Docker socket proxy (the server never starts/stops these as part of an app). */
+const isHarbourLike = (c: ContainerInfo) => isSelf(c) || /docker-socket-proxy|^harbou?ros/.test(c.image);
 
 const SIZES: Size[] = ["s", "m", "tall", "l", "w"];
 /** Columns × rows dragged to → the nearest tile size (s 1×1, m 2×1, tall 1×2, l 3×2, w 4×2). */
@@ -20,6 +22,15 @@ function snap(c: number, h: number, cols: number): Size {
 }
 const greet = () => { const h = new Date().getHours(); return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const IDLE_DAY = 86400e3;
+
+/** The sidebar app a container belongs to (by name or compose project), if any. */
+/** A container can be in more than one app: prefer the one that sleeps when idle. */
+const appOf = (c: ContainerInfo): App | undefined => {
+  const mine = apps.value.filter((a) => a.containers.includes(c.name) || (!!a.composeProject && a.composeProject === c.stack));
+  return mine.find(sleepsWhenIdle) ?? mine[0];
+};
+/** Sleeps when idle: stopped after a while unused, woken when opened. */
+const sleepsWhenIdle = (a?: App) => !!a && a.startOnDemand && a.idleStopMinutes > 0 && !a.alwaysOn;
 
 function attention(list: ContainerInfo[]) {
   return list.filter((c) => c.state === "restarting" || c.health === "unhealthy" || c.restartCount > 3 ||
@@ -131,6 +142,8 @@ export function Home() {
         {att.map((c) => <AttentionRow key={c.id} c={c} />)}
       </div>
 
+      {isAdmin.value && <AskSleep list={list} />}
+
       <div class="sec-title" id="containers">Containers <span class="dim mono" style={{ fontSize: 12, fontWeight: 400 }}>{list.length}</span></div>
       <ContainerTable list={list} />
     </div>
@@ -184,9 +197,14 @@ function Ports({ c }: { c: ContainerInfo }) {
   const [all, setAll] = useState(false);
   const ports = c.ports ?? [];
   const SHOW = 4; // a few chips, then "+N", so the row buttons stay on screen
-  if (!ports.length) return <span class="dim">–</span>;
+  const app = appOf(c);
+  const wake = sleepsWhenIdle(app) && app!.wakePort
+    ? <a class="port-chip wake" href={`http://${appHost()}:${app!.wakePort}`} target="_blank" rel="noopener" draggable={false}
+        title={`Opens ${app!.name}, starting it first if it's asleep`}>wake :{app!.wakePort} ↗</a>
+    : null;
+  if (!ports.length) return wake ?? <span class="dim">–</span>;
   const shown = all ? ports : ports.slice(0, SHOW);
-  return <>{shown.map((p) => {
+  return <>{wake}{shown.map((p) => {
     const bound = p.ip && !["0.0.0.0", "::", ""].includes(p.ip) ? p.ip : "";
     const local = /^127\.|^::1$/.test(bound) && !/^(127\.|localhost$)/.test(location.hostname);
     const host = bound ? (bound.includes(":") ? `[${bound}]` : bound) : appHost();
@@ -213,7 +231,10 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
-  const rows = [...list].sort((a, b) => sort === "name" ? (a.stack ?? a.name).localeCompare(b.stack ?? b.name) || a.name.localeCompare(b.name) : sort === "cpu" ? (b.cpu ?? -1) - (a.cpu ?? -1) : (b.mem ?? -1) - (a.mem ?? -1));
+  const [q, setQ] = useState("");
+  const [only, setOnly] = useState<Filter>("all");
+  const query = q.trim().toLowerCase();
+  const rows = list.filter((c) => matches(c, only) && (!query || [c.name, c.image, c.stack ?? ""].some((t) => t.toLowerCase().includes(query)))).sort((a, b) => sort === "name" ? (a.stack ?? a.name).localeCompare(b.stack ?? b.name) || a.name.localeCompare(b.name) : sort === "cpu" ? (b.cpu ?? -1) - (a.cpu ?? -1) : (b.mem ?? -1) - (a.mem ?? -1));
   const self = isSelf; // stopping these would cut you off
   const op = (n: string, o: string) => api(`/api/containers/${encodeURIComponent(n)}/${o}`, { method: "POST" }).catch((e) => setMsg((e as Error).message));
   const color = (c: ContainerInfo) => c.state === "running" ? (c.health === "unhealthy" ? "var(--err)" : c.health === "starting" ? "var(--warn)" : "var(--ok)") : c.state === "restarting" ? "var(--err)" : "var(--t4)";
@@ -240,8 +261,25 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(""); }
   };
 
+  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, list.filter((c) => matches(c, k)).length])) as Record<Filter, number>;
+
   return (
     <>
+      <div class="ct-tools">
+        <label class="ct-search">
+          <Icon name="solar:magnifer-linear" size={15} />
+          <input type="search" placeholder="Search containers" aria-label="Search containers" value={q} onInput={(e) => setQ(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} id="ct-search" />
+          <kbd class="dim">/</kbd>
+        </label>
+        <div class="ct-chips" role="group" aria-label="Show">
+          {FILTERS.filter(([k]) => k === "all" || counts[k] > 0 || only === k).map(([k, label]) => (
+            <button key={k} class={`ct-chip${only === k ? " on" : ""}`} aria-pressed={only === k} onClick={() => setOnly(k)}>
+              {label} <span class="dim">{counts[k]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       {isAdmin.value && picked.length > 0 && (
         <div class="bulkbar">
           <span><b>{picked.length}</b> selected</span>
@@ -264,6 +302,7 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
             <th class="hide-sm">Uptime</th><th class="hide-sm">Restarts</th><th />
           </tr></thead>
           <tbody class="mono">
+            {rows.length === 0 && <tr><td colSpan={10} class="muted" style={{ fontFamily: "inherit", padding: 16 }}>No containers match{q ? ` “${q}”` : ""}.</td></tr>}
             {rows.map((c) => (
               <tr key={c.id} class={sel.has(c.name) ? "on" : ""} draggable={isAdmin.value}
                 title={isAdmin.value ? "Drag onto the sidebar to add it as an app" : undefined}
@@ -291,5 +330,89 @@ function ContainerTable({ list }: { list: ContainerInfo[] }) {
         </table>
       </div>
     </>
+  );
+}
+
+type Filter = "all" | "running" | "stopped" | "asleep" | "auto";
+const FILTERS: [Filter, string][] = [["all", "All"], ["running", "Running"], ["stopped", "Stopped"], ["asleep", "Asleep"], ["auto", "Sleeps when idle"]];
+function matches(c: ContainerInfo, f: Filter) {
+  const auto = sleepsWhenIdle(appOf(c));
+  if (f === "running") return c.state === "running";
+  if (f === "stopped") return c.state !== "running" && !auto;
+  if (f === "asleep") return c.state !== "running" && auto;
+  if (f === "auto") return auto;
+  return true;
+}
+
+// "/" anywhere on the page (outside a text field) jumps to the container search.
+if (typeof window !== "undefined") window.addEventListener("keydown", (e) => {
+  const t = e.target as HTMLElement;
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
+  const el = document.getElementById("ct-search") as HTMLInputElement | null;
+  if (el) { e.preventDefault(); el.focus(); }
+});
+
+type Decision = "always-on" | "yes" | { snoozeUntil: number };
+const DEFAULT_IDLE = 15;
+
+/** Asks the admin, one container at a time, whether it should sleep when idle.
+ *  Nothing sleeps until they say yes. Never asked for HarbourOS itself, for
+ *  containers that already sleep or are "always on", or for ones with no web
+ *  page to open (no published port and not part of an app, e.g. a database). */
+function AskSleep({ list }: { list: ContainerInfo[] }) {
+  const [dec, setDec] = useState<Record<string, Decision> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { api<{ decisions: Record<string, Decision> }>("/api/ondemand").then((r) => setDec(r.decisions)).catch(() => setDec({})); }, []);
+  if (!dec) return null;
+  const asked = (n: string) => { const d = dec[n]; return !!d && (typeof d === "string" || d.snoozeUntil > Date.now()); };
+  const c = list.find((c) => {
+    if (isHarbourLike(c) || asked(c.name)) return false;
+    const a = appOf(c);
+    if (a && (a.alwaysOn || sleepsWhenIdle(a) || !a.startOnDemand)) return false;
+    return !!a || (c.ports ?? []).some((p) => p.type === "tcp");
+  });
+  if (!c) return null;
+  const app = appOf(c);
+  const label = app?.name ?? c.name;
+
+  const answer = async (d: "yes" | "always-on" | "snooze") => {
+    setBusy(true); setErr("");
+    try {
+      if (d === "yes") {
+        if (app) {
+          await api(`/api/apps/${app.id}`, { method: "PUT", json: { ...app, status: undefined, startOnDemand: true, idleStopMinutes: DEFAULT_IDLE, alwaysOn: false } });
+        } else {
+          // Not an app yet: open "Add app" filled in, so the admin checks the address before it can sleep.
+          const port = (c.ports ?? []).find((p) => p.type === "tcp");
+          dialog.value = { kind: "add-app", app: {
+            name: c.name, icon: "solar:widget-linear", url: port ? `${[443, 8443, 9443].includes(port.private) ? "https" : "http"}://${appHost()}:${port.public}` : "",
+            containers: c.stack ? [] : [c.name], composeProject: c.stack, startOnDemand: true, idleStopMinutes: DEFAULT_IDLE,
+            alwaysOn: false, startOnBoot: false, section: "Apps", pinned: true,
+          } as unknown as App };
+        }
+      }
+      if (d !== "yes" && app) await api(`/api/apps/${app.id}`, { method: "PUT", json: { ...app, status: undefined, alwaysOn: d === "always-on" ? true : app.alwaysOn } });
+      const r = await api<{ decisions: Record<string, Decision> }>(`/api/ondemand/decisions/${encodeURIComponent(c.name)}`, { method: "PUT", json: { decision: d } });
+      setDec(r.decisions);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div class="ask-sleep">
+      <span class="ask-icon"><Icon name="solar:moon-sleep-linear" size={18} /></span>
+      <div class="grow">
+        <b>{`Let ${label} sleep when you're not using it?`}</b>
+        <div class="muted">
+          HarbourOS stops it after {DEFAULT_IDLE} minutes without use{c.mem ? ` (frees about ${fmt.bytes(c.mem)})` : ""} and starts it again when you open it, from here or from its wake address.
+        </div>
+        {err && <div class="err-text">{err}</div>}
+      </div>
+      <div class="ask-acts">
+        <button class="btn primary" disabled={busy} onClick={() => answer("yes")}>{app ? "Yes, let it sleep" : "Yes, set it up"}</button>
+        <button class="btn" disabled={busy} onClick={() => answer("always-on")}>No, keep it running</button>
+        <button class="btn" disabled={busy} onClick={() => answer("snooze")}>Ask later</button>
+      </div>
+    </div>
   );
 }

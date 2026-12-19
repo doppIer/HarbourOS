@@ -55,6 +55,8 @@ services:
       - ${TAILSCALE_IP:-127.0.0.1}:7080:7080
       # frame proxy for apps that refuse iframes (Nextcloud, …), one port per app
       - ${TAILSCALE_IP:-127.0.0.1}:7081-7090:7081-7090
+      # wake on request: apps that sleep when idle start when you open this port
+      - ${TAILSCALE_IP:-127.0.0.1}:7091-7099:7091-7099
     networks: [internal, default]
     mem_limit: 160m
     cpus: 0.5

@@ -1,4 +1,5 @@
 import { syncFrameProxies } from "../apps/frameproxy.js";
+import { audit, syncWakeProxies } from "./ondemand.js";
 // App lifecycle: status, on-demand boot with health check, idle auto-stop.
 import { apps } from "../db.js";
 import { hub } from "../hub.js";
@@ -22,6 +23,7 @@ export function appStatus(app: AppConfig): AppStatus {
 
 export function publishApps() {
   syncFrameProxies();
+  syncWakeProxies();
   hub.publish("apps", { t: "apps", d: apps.all().map((a) => ({ ...a, status: appStatus(a) })) });
 }
 
@@ -92,6 +94,7 @@ export function startIdleWatcher() {
       if (!lastActivity.has(app.id)) lastActivity.set(app.id, last);
       if (Date.now() - last > app.idleStopMinutes * 60_000) {
         console.log(`idle-stop ${app.name}`);
+        audit("sleep", app);
         await stopApp(app.id).catch((e) => console.error(e));
       }
     }
